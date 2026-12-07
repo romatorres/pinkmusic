@@ -72,3 +72,34 @@ export async function requestFCMToken(): Promise<string | null> {
 
   return token || null;
 }
+
+/**
+ * Obtém o token FCM atual silenciosamente apenas se a permissão já tiver sido concedida.
+ * Não dispara popup de permissão ao usuário.
+ */
+export async function getExistingFCMToken(): Promise<string | null> {
+  if (typeof window === "undefined" || !("Notification" in window)) return null;
+  if (Notification.permission !== "granted") return null;
+
+  try {
+    const supported = await isPushNotificationSupported();
+    if (!supported) return null;
+
+    const clientApp = getFirebaseClientApp();
+    const vapidKey = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
+    if (!clientApp || !vapidKey) return null;
+
+    const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+    await navigator.serviceWorker.ready;
+
+    const messaging: Messaging = getMessaging(clientApp);
+    const token = await getToken(messaging, {
+      vapidKey,
+      serviceWorkerRegistration: registration,
+    });
+
+    return token || null;
+  } catch {
+    return null;
+  }
+}

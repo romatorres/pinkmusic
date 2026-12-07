@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireStaff } from "@/lib/auth";
 import { z } from "zod";
+import { isGenericDeviceName, parseUserAgentSummary } from "@/lib/push-device";
 
 const subscribeSchema = z.object({
   token: z.string().min(10, "Token FCM inválido"),
-  deviceName: z.string().optional(),
+  deviceName: z.string().max(60).optional(),
+  isCustomName: z.boolean().optional(),
   userAgent: z.string().optional(),
 });
 
@@ -27,14 +29,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { token, deviceName, userAgent } = parsed.data;
+    const { token, deviceName, isCustomName, userAgent } = parsed.data;
+    const trimmedName = deviceName?.trim() || "";
+    const resolvedAutoName = parseUserAgentSummary(userAgent).label;
+
+    const existing = await prisma.pushSubscription.findUnique({
+      where: { token },
+      select: { id: true, deviceName: true },
+    });
+
+    // Se o aparelho já possui um apelido personalizado e o usuário não informou novo nome, preserva o apelido
+    const finalDeviceName =
+      isCustomName && trimmedName
+        ? trimmedName
+        : existing?.deviceName && !isGenericDeviceName(existing.deviceName)
+          ? existing.deviceName
+          : trimmedName && !isGenericDeviceName(trimmedName)
+            ? trimmedName
+            : resolvedAutoName;
 
     // Upsert idempotente do token associado ao usuário autenticado
     const subscription = await prisma.pushSubscription.upsert({
       where: { token },
       update: {
         userId,
-        deviceName: deviceName || null,
+        deviceName: finalDeviceName,
         userAgent: userAgent || null,
         enabled: true,
         updatedAt: new Date(),
@@ -42,7 +61,7 @@ export async function POST(request: NextRequest) {
       create: {
         userId,
         token,
-        deviceName: deviceName || null,
+        deviceName: finalDeviceName,
         userAgent: userAgent || null,
         enabled: true,
       },
@@ -52,6 +71,7 @@ export async function POST(request: NextRequest) {
       success: true,
       data: {
         id: subscription.id,
+        deviceName: subscription.deviceName,
         enabled: subscription.enabled,
       },
     });

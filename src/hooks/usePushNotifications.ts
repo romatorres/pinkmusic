@@ -2,7 +2,12 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
-import { isPushNotificationSupported, requestFCMToken } from "@/lib/firebase/client";
+import {
+  getExistingFCMToken,
+  isPushNotificationSupported,
+  requestFCMToken,
+} from "@/lib/firebase/client";
+import { parseUserAgentSummary } from "@/lib/push-device";
 
 export type PushPermissionStatus =
   | "default"
@@ -11,6 +16,13 @@ export type PushPermissionStatus =
   | "unsupported"
   | "ios_needs_pwa";
 
+export interface PushDeviceUser {
+  id: string;
+  name: string | null;
+  email: string;
+  role: string;
+}
+
 export interface PushDevice {
   id: string;
   deviceName: string | null;
@@ -18,6 +30,8 @@ export interface PushDevice {
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
+  isCurrent?: boolean;
+  user?: PushDeviceUser;
 }
 
 interface WindowWithMSStream extends Window {
@@ -32,9 +46,12 @@ export function usePushNotifications() {
   const [status, setStatus] = useState<PushPermissionStatus>("default");
   const [isSupported, setIsSupported] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const [devicesLoading, setDevicesLoading] = useState<boolean>(true);
   const [actionLoading, setActionLoading] = useState<boolean>(false);
+  const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
   const [currentToken, setCurrentToken] = useState<string | null>(null);
   const [devices, setDevices] = useState<PushDevice[]>([]);
+  const [canManageAll, setCanManageAll] = useState<boolean>(false);
 
   // Detecta se é iOS e se não está no modo PWA standalone
   const checkIsIosNeedsPwa = useCallback(() => {
@@ -49,21 +66,37 @@ export function usePushNotifications() {
     return isIos && !isStandalone;
   }, []);
 
-  const loadDevices = useCallback(async () => {
-    try {
-      const res = await fetch("/api/push/devices");
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) {
-          setDevices(json.data || []);
+  const loadDevices = useCallback(
+    async (tokenOverride?: string | null) => {
+      setDevicesLoading(true);
+      try {
+        const tokenToSend = tokenOverride !== undefined ? tokenOverride : currentToken;
+        const headers: Record<string, string> = {};
+        if (tokenToSend) {
+          headers["x-push-token"] = tokenToSend;
         }
-      }
-    } catch (err) {
-      console.warn("Falha ao carregar dispositivos de push:", err);
-    }
-  }, []);
 
-  // Inicialização e checagem de suporte
+        const res = await fetch("/api/push/devices", {
+          headers,
+          cache: "no-store",
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success) {
+            setDevices(json.data || []);
+            setCanManageAll(Boolean(json.canManageAll));
+          }
+        }
+      } catch (err) {
+        console.warn("Falha ao carregar dispositivos de push:", err);
+      } finally {
+        setDevicesLoading(false);
+      }
+    },
+    [currentToken]
+  );
+
+  // Inicialização e checagem de suporte + token existente
   useEffect(() => {
     let isMounted = true;
 
@@ -73,6 +106,7 @@ export function usePushNotifications() {
           setIsSupported(false);
           setStatus("ios_needs_pwa");
           setLoading(false);
+          loadDevices(null);
         }
         return;
       }
@@ -82,14 +116,24 @@ export function usePushNotifications() {
 
       setIsSupported(supported);
 
+      let existingToken: string | null = null;
       if (!supported) {
         setStatus("unsupported");
       } else if (typeof window !== "undefined" && "Notification" in window) {
-        setStatus(Notification.permission as PushPermissionStatus);
+        const perm = Notification.permission as PushPermissionStatus;
+        setStatus(perm);
+        if (perm === "granted") {
+          existingToken = await getExistingFCMToken();
+          if (isMounted && existingToken) {
+            setCurrentToken(existingToken);
+          }
+        }
       }
 
-      setLoading(false);
-      loadDevices();
+      if (isMounted) {
+        setLoading(false);
+        loadDevices(existingToken);
+      }
     }
 
     checkSupport();
@@ -97,15 +141,17 @@ export function usePushNotifications() {
     return () => {
       isMounted = false;
     };
-  }, [checkIsIosNeedsPwa, loadDevices]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkIsIosNeedsPwa]);
 
   // Ativar notificações neste dispositivo
-  const subscribe = async () => {
+  const subscribe = async (customDeviceName?: string) => {
     setActionLoading(true);
     try {
       if (checkIsIosNeedsPwa()) {
         toast.info("No iPhone, adicione este site à Tela de Início primeiro", {
-          description: "Toque no ícone Compartilhar do Safari e escolha 'Adicionar à Tela de Início'.",
+          description:
+            "Toque no ícone Compartilhar do Safari e escolha 'Adicionar à Tela de Início'.",
         });
         return;
       }
@@ -117,9 +163,10 @@ export function usePushNotifications() {
 
       setCurrentToken(token);
 
-      const deviceName =
+      const trimmedCustom = customDeviceName?.trim() || "";
+      const autoLabel =
         typeof navigator !== "undefined"
-          ? `${navigator.platform || "Aparelho"} (${navigator.userAgent.includes("Mobile") ? "Celular" : "Desktop"})`
+          ? parseUserAgentSummary(navigator.userAgent).label
           : "Dispositivo";
 
       const res = await fetch("/api/push/subscribe", {
@@ -127,8 +174,9 @@ export function usePushNotifications() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           token,
-          deviceName,
-          userAgent: navigator.userAgent,
+          deviceName: trimmedCustom || autoLabel,
+          isCustomName: Boolean(trimmedCustom),
+          userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
         }),
       });
 
@@ -143,14 +191,19 @@ export function usePushNotifications() {
         description: "Você será avisado sempre que uma venda for confirmada.",
       });
 
-      loadDevices();
+      await loadDevices(token);
     } catch (err: unknown) {
       console.error("Erro ao ativar push:", err);
       const msg = err instanceof Error ? err.message : "Falha ao ativar notificações.";
-      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "denied") {
+      if (
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        Notification.permission === "denied"
+      ) {
         setStatus("denied");
         toast.error("Notificações bloqueadas no navegador", {
-          description: "Acesse as configurações do seu navegador para permitir as notificações.",
+          description:
+            "Acesse as configurações do seu navegador para permitir as notificações.",
         });
       } else {
         toast.error(msg);
@@ -162,17 +215,18 @@ export function usePushNotifications() {
 
   // Desativar notificações deste dispositivo
   const unsubscribe = async () => {
-    if (!currentToken) {
-      toast.error("Nenhum token ativo identificado nesta sessão para desativar.");
-      return;
-    }
-
     setActionLoading(true);
     try {
+      const tokenToDisable = currentToken || (await getExistingFCMToken());
+      if (!tokenToDisable) {
+        toast.error("Nenhum token ativo identificado nesta sessão para desativar.");
+        return;
+      }
+
       const res = await fetch("/api/push/unsubscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: currentToken }),
+        body: JSON.stringify({ token: tokenToDisable }),
       });
 
       const data = await res.json();
@@ -181,12 +235,99 @@ export function usePushNotifications() {
       }
 
       toast.info("Notificações desativadas para este aparelho.");
-      loadDevices();
+      await loadDevices(tokenToDisable);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Falha ao desativar notificações.";
       toast.error(msg);
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  // Renomear dispositivo cadastrado
+  const renameDevice = async (deviceId: string, deviceName: string): Promise<boolean> => {
+    const trimmed = deviceName.trim();
+    if (trimmed.length < 2) {
+      toast.error("O nome do dispositivo deve ter pelo menos 2 caracteres.");
+      return false;
+    }
+
+    setBusyDeviceId(deviceId);
+    try {
+      const res = await fetch(`/api/push/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceName: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Erro ao renomear dispositivo.");
+      }
+
+      setDevices((prev) =>
+        prev.map((d) => (d.id === deviceId ? { ...d, deviceName: trimmed } : d))
+      );
+      toast.success("Nome do dispositivo atualizado!");
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Erro ao renomear dispositivo.";
+      toast.error(msg);
+      return false;
+    } finally {
+      setBusyDeviceId(null);
+    }
+  };
+
+  // Ativar ou pausar um dispositivo específico
+  const toggleDeviceEnabled = async (deviceId: string, enabled: boolean) => {
+    setBusyDeviceId(deviceId);
+    try {
+      const res = await fetch(`/api/push/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Erro ao atualizar status do dispositivo.");
+      }
+
+      setDevices((prev) =>
+        prev.map((d) => (d.id === deviceId ? { ...d, enabled } : d))
+      );
+      toast.success(
+        enabled ? "Dispositivo reativado para notificações." : "Dispositivo pausado."
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Erro ao atualizar status do dispositivo.";
+      toast.error(msg);
+    } finally {
+      setBusyDeviceId(null);
+    }
+  };
+
+  // Excluir dispositivo permanentemente
+  const deleteDevice = async (deviceId: string): Promise<boolean> => {
+    setBusyDeviceId(deviceId);
+    try {
+      const res = await fetch(`/api/push/devices/${deviceId}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Erro ao excluir dispositivo.");
+      }
+
+      setDevices((prev) => prev.filter((d) => d.id !== deviceId));
+      toast.success("Dispositivo excluído com sucesso.");
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Erro ao excluir dispositivo.";
+      toast.error(msg);
+      return false;
+    } finally {
+      setBusyDeviceId(null);
     }
   };
 
@@ -218,10 +359,17 @@ export function usePushNotifications() {
     status,
     isSupported,
     loading,
+    devicesLoading,
     actionLoading,
+    busyDeviceId,
+    currentToken,
     devices,
+    canManageAll,
     subscribe,
     unsubscribe,
+    renameDevice,
+    toggleDeviceEnabled,
+    deleteDevice,
     sendTest,
     reloadDevices: loadDevices,
   };

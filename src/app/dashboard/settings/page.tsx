@@ -31,6 +31,7 @@ import {
   DEFAULT_LOCAL_SALES_PAUSE_MESSAGE,
   invalidateStoreSettingsCache,
 } from "@/hooks/usePixDiscount";
+import { PushNotificationSettings } from "@/components/notifications/PushNotificationSettings";
 
 function formatPrice(value: number) {
   return new Intl.NumberFormat("pt-BR", {
@@ -408,6 +409,11 @@ export default function SettingsPage() {
           </Button>
         </div>
       )}
+
+      <Separator />
+
+      {/* Notificações Push para Vendas */}
+      <PushNotificationSettings />
     </div>
   );
 }
