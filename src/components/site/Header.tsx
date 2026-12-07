@@ -19,6 +19,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Category } from "@/lib/types";
 import { useCartStore } from "@/store/cartStore";
 import { useAuthStore } from "@/store/authStore";
+import { useStoreSettings } from "@/hooks/usePixDiscount";
 import { CartDrawer } from "./_components/CartDrawer";
 import { CustomerAuthModal } from "./_components/CustomerAuthModal";
 import { HeaderSearchBox } from "./HeaderSearchBox";
@@ -437,6 +438,7 @@ function HeaderContent() {
 
   const { itemsCount, toggleCart } = useCartStore();
   const { isAuth, user, logout } = useAuthStore();
+  const { localSalesEnabled } = useStoreSettings();
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileAccountOpen, setMobileAccountOpen] = useState(false);
@@ -601,7 +603,7 @@ function HeaderContent() {
               onMenuItemClick={() => setUserMenuOpen(false)}
             />
 
-            <CartButton count={cartCount} onClick={toggleCart} />
+            {localSalesEnabled && <CartButton count={cartCount} onClick={toggleCart} />}
           </nav>
         </div>
 
@@ -656,7 +658,7 @@ function HeaderContent() {
                   <ChevronDown className="size-4 shrink-0" />
                 )}
               </button>
-              <CartButton count={cartCount} onClick={toggleCart} />
+              {localSalesEnabled && <CartButton count={cartCount} onClick={toggleCart} />}
             </div>
           </div>
 

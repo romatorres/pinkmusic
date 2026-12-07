@@ -24,7 +24,7 @@ const formatPrice = (price: number, currency: string) => {
 const ProductCard: React.FC<ProductCardProps> = ({ product: p }) => {
   const isOutOfStock = p.available_quantity <= 0;
   const imageUrl = getProductCardImage(p);
-  const { pixDiscountPercent } = usePixDiscount();
+  const { pixDiscountPercent, localSalesEnabled } = usePixDiscount();
 
   const productUrl = `/products/${createProductSlug(p.title, p.id)}`;
   const hasLocalSale = p.origin === "LOCAL" || Boolean(p.isLocalSale);
@@ -95,7 +95,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product: p }) => {
           <span className="font-display text-xl md:text-2xl font-bold text-foreground">
             {formatPrice(p.price, p.currency_id)}
           </span>
-          {pixDiscountPercent > 0 && hasLocalSale && (
+          {localSalesEnabled && pixDiscountPercent > 0 && hasLocalSale && (
             <p className="mt-1 text-xs text-muted-foreground leading-tight">
               Pague <strong className="text-foreground">{formatPrice(pixPrice, p.currency_id)}</strong> no PIX e garanta {pixDiscountPercent}% de desconto
             </p>

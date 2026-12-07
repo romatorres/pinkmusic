@@ -1,26 +1,36 @@
 import { NextResponse } from "next/server";
-import prisma from "@/lib/prisma";
+import { DEFAULT_STORE_SETTINGS, getStoreSettings } from "@/lib/settings";
+
+export const dynamic = "force-dynamic";
 
 // GET /api/settings/public — retorna configurações públicas visíveis no frontend da loja
 export async function GET() {
   try {
-    const setting = await prisma.systemSetting.findUnique({
-      where: { key: "PIX_DISCOUNT_PERCENT" },
-    });
+    const settings = await getStoreSettings();
 
-    const pixDiscountPercent = setting ? parseFloat(setting.value) : 5;
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        pixDiscountPercent: isNaN(pixDiscountPercent) ? 5 : pixDiscountPercent,
+    return NextResponse.json(
+      {
+        success: true,
+        data: settings,
       },
-    });
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     console.error("[GET /api/settings/public]", error);
-    return NextResponse.json({
-      success: true,
-      data: { pixDiscountPercent: 5 }, // fallback seguro
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data: DEFAULT_STORE_SETTINGS, // fallback seguro
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   }
 }

@@ -40,6 +40,7 @@ import {
   ShoppingBag,
   Package,
   Sparkles,
+  PauseCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useCartStore } from "@/store/cartStore";
@@ -138,17 +139,20 @@ export function CartCheckoutModal({ open, onOpenChange }: CartCheckoutModalProps
   );
 
   const total = subtotal();
-  const { pixDiscountPercent } = usePixDiscount();
+  const { pixDiscountPercent, localSalesEnabled, effectivePauseMessage, refresh: refreshSettings } = usePixDiscount();
   const discountAmount = parseFloat((total * (pixDiscountPercent / 100)).toFixed(2));
   const totalWithDeliveryAndDiscount = (total - discountAmount) + (deliveryType === "delivery" ? deliveryFee : 0);
 
-  // Preenche dados do usuário ao abrir
+  // Atualiza status de venda local e preenche dados do usuário ao abrir
   useEffect(() => {
+    if (open) {
+      refreshSettings();
+    }
     if (open && user) {
       setName(user.name || "");
       setWhatsapp(user.phone || "");
     }
-  }, [open, user]);
+  }, [open, user, refreshSettings]);
 
   const getFullAddress = useCallback(() => {
     const parts = [address.trim()];
@@ -334,6 +338,10 @@ export function CartCheckoutModal({ open, onOpenChange }: CartCheckoutModalProps
   useEffect(() => () => stopPolling(), [stopPolling]);
 
   const handleGeneratePix = async () => {
+    if (!localSalesEnabled) {
+      toast.error(effectivePauseMessage);
+      return;
+    }
     if (!name.trim()) {
       toast.error("Por favor, informe seu nome.");
       return;
@@ -860,21 +868,32 @@ export function CartCheckoutModal({ open, onOpenChange }: CartCheckoutModalProps
               </div>
             </div>
 
+            {!localSalesEnabled && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-950/30 p-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+                <PauseCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>{effectivePauseMessage}</span>
+              </div>
+            )}
+
             <Button
               onClick={handleGeneratePix}
-              disabled={loading || !isFormReady}
+              disabled={loading || !isFormReady || !localSalesEnabled}
               className="w-full h-11 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-sm"
             >
               {loading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
+              ) : !localSalesEnabled ? (
+                <PauseCircle className="h-4 w-4" />
               ) : (
                 <QrCode className="h-4 w-4" />
               )}
               {loading
                 ? "Gerando PIX..."
-                : !isFormReady && deliveryType === "delivery" && !quoteFetched
-                  ? "Calcule o frete para continuar"
-                  : `Gerar QR Code PIX — ${formatPrice(totalWithDeliveryAndDiscount)}`}
+                : !localSalesEnabled
+                  ? "Vendas locais pausadas"
+                  : !isFormReady && deliveryType === "delivery" && !quoteFetched
+                    ? "Calcule o frete para continuar"
+                    : `Gerar QR Code PIX — ${formatPrice(totalWithDeliveryAndDiscount)}`}
             </Button>
           </>
         )}

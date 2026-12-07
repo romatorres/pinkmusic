@@ -35,6 +35,7 @@ import {
   Clock,
   AlertCircle,
   Sparkles,
+  PauseCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Product } from "@/lib/types";
@@ -127,9 +128,15 @@ export default function PixCheckoutModal({
   const [orderData, setOrderData] = useState<OrderData | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const { pixDiscountPercent } = usePixDiscount();
+  const { pixDiscountPercent, localSalesEnabled, effectivePauseMessage, refresh: refreshSettings } = usePixDiscount();
   const discountAmount = parseFloat((product.price * (pixDiscountPercent / 100)).toFixed(2));
   const totalWithDiscountAndDelivery = (product.price - discountAmount) + (deliveryType === "delivery" ? deliveryFee : 0);
+
+  useEffect(() => {
+    if (open) {
+      refreshSettings();
+    }
+  }, [open, refreshSettings]);
 
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const { minutes, seconds, expired } = useCountdown(
@@ -325,6 +332,10 @@ export default function PixCheckoutModal({
   useEffect(() => () => stopPolling(), [stopPolling]);
 
   const handleGeneratePix = async () => {
+    if (!localSalesEnabled) {
+      toast.error(effectivePauseMessage);
+      return;
+    }
     if (!name.trim()) {
       toast.error("Por favor, informe seu nome.");
       return;
@@ -770,16 +781,28 @@ export default function PixCheckoutModal({
               </div>
             </div>
 
+            {!localSalesEnabled && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-950/30 p-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+                <PauseCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>{effectivePauseMessage}</span>
+              </div>
+            )}
+
             <Button
               type="button"
               onClick={handleGeneratePix}
-              disabled={loading || (deliveryType === "delivery" && !quoteFetched)}
+              disabled={loading || !localSalesEnabled || (deliveryType === "delivery" && !quoteFetched)}
               className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3 rounded-full flex items-center justify-center gap-2 font-semibold shadow-md disabled:opacity-60"
             >
               {loading ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
                   Gerando PIX...
+                </>
+              ) : !localSalesEnabled ? (
+                <>
+                  <PauseCircle className="h-5 w-5" />
+                  Vendas locais pausadas
                 </>
               ) : (
                 <>

@@ -21,13 +21,15 @@ import {
   Music2,
   Package,
   QrCode,
+  PauseCircle,
 } from "lucide-react";
+import { toast } from "sonner";
 import { useCartStore } from "@/store/cartStore";
 import { CustomerAuthModal } from "@/components/site/_components/CustomerAuthModal";
 import { useAuthStore } from "@/store/authStore";
 import { CartCheckoutModal } from "@/components/site/Products/CartCheckoutModal";
 import { getOptimizedImageUrl } from "@/lib/productImages";
-import { usePixDiscount } from "@/hooks/usePixDiscount";
+import { useStoreSettings } from "@/hooks/usePixDiscount";
 
 function formatPrice(value: number) {
   return new Intl.NumberFormat("pt-BR", {
@@ -53,11 +55,15 @@ export function CartDrawer() {
 
   const count = itemsCount();
   const total = subtotal();
-  const { pixDiscountPercent } = usePixDiscount();
+  const { pixDiscountPercent, localSalesEnabled, effectivePauseMessage } = useStoreSettings();
   const discountAmount = parseFloat((total * (pixDiscountPercent / 100)).toFixed(2));
   const totalWithDiscount = total - discountAmount;
 
   const handleCheckout = () => {
+    if (!localSalesEnabled) {
+      toast.error(effectivePauseMessage);
+      return;
+    }
     if (!isAuth) {
       setShowAuthModal(true);
     } else {
@@ -229,17 +235,34 @@ export function CartDrawer() {
                   </div>
                 )}
 
-                <p className="text-xs text-muted-foreground text-center">
-                  🚚 Frete calculado no próximo passo
-                </p>
+                {!localSalesEnabled ? (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-950/30 p-2.5 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                    <PauseCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <span>{effectivePauseMessage}</span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground text-center">
+                    🚚 Frete calculado no próximo passo
+                  </p>
+                )}
 
                 <Button
                   className="w-full h-11 font-semibold text-sm gap-2"
                   onClick={handleCheckout}
+                  disabled={!localSalesEnabled}
                 >
-                  <ShoppingBag className="h-4 w-4" />
-                  Finalizar Pedido
-                  <ArrowRight className="h-4 w-4 ml-auto" />
+                  {localSalesEnabled ? (
+                    <>
+                      <ShoppingBag className="h-4 w-4" />
+                      Finalizar Pedido
+                      <ArrowRight className="h-4 w-4 ml-auto" />
+                    </>
+                  ) : (
+                    <>
+                      <PauseCircle className="h-4 w-4" />
+                      Vendas Locais Pausadas
+                    </>
+                  )}
                 </Button>
 
                 <Button

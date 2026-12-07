@@ -4,19 +4,7 @@ import { createPixPayment } from "@/lib/mercadopago";
 import { requireStaff } from "@/lib/auth";
 import { calculateShipping } from "@/lib/shipping/calculate-shipping";
 import * as jose from "jose";
-
-// Busca o percentual de desconto PIX configurado no banco (com fallback)
-async function getPixDiscountPercent(): Promise<number> {
-  try {
-    const setting = await prisma.systemSetting.findUnique({
-      where: { key: "PIX_DISCOUNT_PERCENT" },
-    });
-    const val = setting ? parseFloat(setting.value) : 5;
-    return isNaN(val) || val < 0 || val > 100 ? 5 : val;
-  } catch {
-    return 5; // fallback seguro
-  }
-}
+import { getStoreSettings, getEffectivePauseMessage } from "@/lib/settings";
 
 // Helper para extrair userId do cookie JWT (opcional - para clientes autenticados)
 async function extractUserId(request: NextRequest): Promise<string | null> {
@@ -35,6 +23,19 @@ async function extractUserId(request: NextRequest): Promise<string | null> {
 // POST /api/orders — cria pedido (produto único ou múltiplos itens) e gera QR Code PIX
 export async function POST(request: NextRequest) {
   try {
+    // Trava global: bloqueia pedidos locais/delivery/PIX quando vendas locais estiverem pausadas
+    const storeSettings = await getStoreSettings();
+    if (!storeSettings.localSalesEnabled) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "LOCAL_SALES_PAUSED",
+          error: getEffectivePauseMessage(storeSettings.localSalesPauseMessage),
+        },
+        { status: 503 }
+      );
+    }
+
     const body = await request.json();
     const {
       // Fluxo novo: múltiplos itens do carrinho
@@ -146,7 +147,7 @@ export async function POST(request: NextRequest) {
       }, 0);
 
       // Aplica desconto PIX (somente sobre produtos, nunca sobre frete)
-      const pixDiscountPercent = await getPixDiscountPercent();
+      const pixDiscountPercent = storeSettings.pixDiscountPercent;
       const discountAmount = parseFloat((subtotal * (pixDiscountPercent / 100)).toFixed(2));
       const subtotalWithDiscount = subtotal - discountAmount;
       const totalAmount = subtotalWithDiscount + validDeliveryFee;
@@ -259,7 +260,7 @@ export async function POST(request: NextRequest) {
     const subtotalProduct = product.price * quantity;
 
     // Aplica desconto PIX (somente sobre produtos, nunca sobre frete)
-    const pixDiscountPercent = await getPixDiscountPercent();
+    const pixDiscountPercent = storeSettings.pixDiscountPercent;
     const discountAmount = parseFloat((subtotalProduct * (pixDiscountPercent / 100)).toFixed(2));
     const subtotalWithDiscount = subtotalProduct - discountAmount;
     const totalAmount = subtotalWithDiscount + validDeliveryFee;

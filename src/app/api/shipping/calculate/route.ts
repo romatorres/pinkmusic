@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calculateShipping } from "@/lib/shipping/calculate-shipping";
 import { checkCustomRateLimit } from "@/lib/authValidation";
+import { getStoreSettings, getEffectivePauseMessage } from "@/lib/settings";
 
 /**
  * POST /api/shipping/calculate
@@ -12,6 +13,18 @@ import { checkCustomRateLimit } from "@/lib/authValidation";
  */
 export async function POST(request: NextRequest) {
   try {
+    const storeSettings = await getStoreSettings();
+    if (!storeSettings.localSalesEnabled) {
+      return NextResponse.json(
+        {
+          available: false,
+          reason: "LOCAL_SALES_PAUSED",
+          message: getEffectivePauseMessage(storeSettings.localSalesPauseMessage),
+        },
+        { status: 503 }
+      );
+    }
+
     const isAllowed = checkCustomRateLimit(request, "shipping_calculate", 30, 60 * 1000);
     if (!isAllowed) {
       return NextResponse.json(

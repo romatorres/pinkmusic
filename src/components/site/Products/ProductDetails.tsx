@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Home,
   ChevronRight,
+  PauseCircle,
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
@@ -26,7 +27,7 @@ import { useAuthStore } from "@/store/authStore";
 import { toast } from "sonner";
 import { DeliveryInfo } from "@/components/site/DeliveryInfo";
 import { getProductCardImage, getProductGalleryPictures } from "@/lib/productImages";
-import { usePixDiscount } from "@/hooks/usePixDiscount";
+import { useStoreSettings } from "@/hooks/usePixDiscount";
 
 const formatPrice = (price: number, currency: string) => {
   return new Intl.NumberFormat("pt-BR", {
@@ -41,7 +42,7 @@ const ProductDetails: React.FC<ProductDetailsProps> = ({ product }) => {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [addedToCart, setAddedToCart] = useState(false);
 
-  const { pixDiscountPercent } = usePixDiscount();
+  const { pixDiscountPercent, localSalesEnabled, effectivePauseMessage } = useStoreSettings();
   const pixPrice = product.price * (1 - pixDiscountPercent / 100);
 
   // Produtos relacionados
@@ -52,6 +53,10 @@ const ProductDetails: React.FC<ProductDetailsProps> = ({ product }) => {
   const { addItem } = useCartStore();
 
   const handleAddToCart = () => {
+    if (!localSalesEnabled) {
+      toast.error(effectivePauseMessage);
+      return;
+    }
     addItem({
       productId: product.id,
       title: product.title,
@@ -66,6 +71,10 @@ const ProductDetails: React.FC<ProductDetailsProps> = ({ product }) => {
   };
 
   const handleBuyNow = () => {
+    if (!localSalesEnabled) {
+      toast.error(effectivePauseMessage);
+      return;
+    }
     addItem({
       productId: product.id,
       title: product.title,
@@ -295,7 +304,7 @@ const ProductDetails: React.FC<ProductDetailsProps> = ({ product }) => {
                   {formatPrice(product.price, product.currency_id)}
                 </div>
 
-                {pixDiscountPercent > 0 && hasLocalSale && (
+                {localSalesEnabled && pixDiscountPercent > 0 && hasLocalSale && (
                   <p className="mt-2 text-sm text-muted-foreground">
                     Pague <strong className="text-foreground">{formatPrice(pixPrice, product.currency_id)}</strong> no PIX e garanta {pixDiscountPercent}% de desconto
                   </p>
@@ -327,26 +336,44 @@ const ProductDetails: React.FC<ProductDetailsProps> = ({ product }) => {
 
               {/* Cartão de Informação de Procedência */}
               {hasLocalSale && (
-                <div className="mt-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 sm:p-5">
-                  <div className="flex flex-col items-start">
+                localSalesEnabled ? (
+                  <div className="mt-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 sm:p-5">
+                    <div className="flex flex-col items-start">
+                      <div className="flex items-start gap-3">
+                        <div className="size-10 rounded-xl bg-emerald-500/10 flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400">
+                          <Store className="size-5" />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-foreground">
+                            Retirada ou Entrega em Feira de Santana
+                          </h4>
+                          <p className="text-xs text-muted-foreground leading-relaxed">
+                            Pronto para retirada no balcão da loja ou entrega combinada na cidade. Pagamento rápido e seguro via PIX.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-start w-full">
+                        <DeliveryInfo variant="inline" />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-6 rounded-2xl border border-amber-500/30 bg-amber-50 dark:bg-amber-950/30 p-4 sm:p-5">
                     <div className="flex items-start gap-3">
-                      <div className="size-10 rounded-xl bg-emerald-500/10 flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400">
-                        <Store className="size-5" />
+                      <div className="size-10 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0 text-amber-700 dark:text-amber-400">
+                        <PauseCircle className="size-5" />
                       </div>
                       <div>
-                        <h4 className="text-sm font-bold text-foreground">
-                          Retirada ou Entrega em Feira de Santana
+                        <h4 className="text-sm font-bold text-amber-950 dark:text-amber-200">
+                          Vendas Locais e Delivery Pausados
                         </h4>
-                        <p className="text-xs text-muted-foreground leading-relaxed">
-                          Pronto para retirada no balcão da loja ou entrega combinada na cidade. Pagamento rápido e seguro via PIX.
+                        <p className="mt-1 text-xs text-amber-800 dark:text-amber-300/90 leading-relaxed">
+                          {effectivePauseMessage}
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-start w-full">
-                      <DeliveryInfo variant="inline" />
-                    </div>
                   </div>
-                </div>
+                )
               )}
               {hasMlSale && (
                 <div className="mt-6 rounded-2xl border border-border bg-card p-4 sm:p-5">
@@ -369,7 +396,7 @@ const ProductDetails: React.FC<ProductDetailsProps> = ({ product }) => {
               {/* Botões de Ação */}
               <div className="mt-6 pt-6 border-t border-border/60 space-y-3">
                 {hasLocalSale && (
-                  <>
+                  localSalesEnabled ? (
                     <Button
                       variant="outline"
                       onClick={handleAddToCart}
@@ -390,17 +417,17 @@ const ProductDetails: React.FC<ProductDetailsProps> = ({ product }) => {
                         </>
                       )}
                     </Button>
-
-                    {/* <Button
-                      onClick={handleBuyNow}
-                      disabled={isOutOfStock}
+                  ) : (
+                    <Button
+                      variant="outline"
+                      disabled
                       size="lg"
-                      className="w-full h-13 rounded-2xl text-base font-bold shadow-md hover:shadow-lg transition-all gap-2"
+                      className="w-full h-12 rounded-2xl text-sm sm:text-base font-semibold border-2 border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300 opacity-90 gap-2 cursor-not-allowed"
                     >
-                      <Zap className="size-5" />
-                      Comprar Agora via PIX
-                    </Button> */}
-                  </>
+                      <PauseCircle className="size-4 shrink-0" />
+                      Vendas locais e delivery pausados
+                    </Button>
+                  )
                 )}
                 {hasMlSale && (
                   <Button
